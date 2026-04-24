@@ -1,0 +1,24 @@
+model:
+  # EquivariantGNN (Phase 2)
+  node_input_dim: 6
+  irreps_hidden: "64x0e + 32x1o + 16x2e"   # scalars + vectors + rank-2 tensors
+  irreps_out: "128x0e"                       # 128-dim invariant embedding
+  num_layers: 4
+  radial_bins: 64
+
+  # PropertyHead
+  property_keys: ["band_gap", "e_hull", "formation_energy", "t2_proxy"]
+  head_hidden_dim: 256
+  head_dropout: 0.1
+
+  # VAE (Phase 3)
+  latent_dim: 64
+
+  # Diffusion (Phase 3)
+  diffusion:
+    num_timesteps: 1000
+    beta_schedule: "cosine"   # "linear" | "cosine"
+    s: 0.008                  # cosine schedule offset
+    schrodinger_weight: 0.1   # weight for Schrödinger guidance loss
+    max_atoms: 20             # max atoms per generated unit cell
+    n_atom_types: 89          # periodic table up to actinides

@@ -1,0 +1,23 @@
+generation:
+  # Diffusion sampling
+  n_structures: 1000          # total structures to generate per run
+  batch_size: 64
+  ddim_steps: 50              # DDIM accelerated sampling steps
+  temperature: 1.0            # sampling temperature (< 1 = more conservative)
+  guidance_scale: 3.0         # Schrödinger guidance strength
+
+  # Chemical validity filter
+  checker:
+    overlap_tolerance: 0.5
+    max_elements: 5
+
+  # Latent space Bayesian Optimization (VAE path)
+  bayesian_opt:
+    n_init: 20
+    n_iterations: 100
+    latent_bounds: [-3.0, 3.0]
+    acquisition: "EI"         # "EI" | "UCB" | "qNEI"
+
+  # Output filtering
+  top_k: 10                   # save top-K candidates for DFT validation
+  novelty_threshold: 0.3      # fingerprint distance threshold for "novel"

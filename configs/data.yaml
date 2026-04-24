@@ -1,0 +1,31 @@
+data:
+  raw_dir: "data/raw"
+  processed_dir: "data/processed"
+  generated_dir: "data/generated"
+
+  mp:
+    min_bandgap: 2.0          # eV — wide-bandgap threshold for qubit hosts
+    max_ehull: 0.05           # eV/atom — thermodynamic stability cutoff
+    max_nsites: 50
+    elements: ["C", "Si", "N", "B", "Al", "Ga", "In", "P"]
+
+  jarvis:
+    dataset: "dft_3d"         # JARVIS-DFT 3D dataset
+    max_samples: 50000
+    properties: ["bandgap", "formation_energy", "optb88vdw_bandgap"]
+
+  graph:
+    cutoff_radius: 6.0        # Å — neighbor cutoff
+    rbf_bins: 64              # Gaussian RBF expansion bins
+    max_neighbors: 32
+
+  cokriging:
+    noise_scale_lf: 0.3       # Assumed noise on low-fidelity (experimental) data
+    noise_scale_hf: 0.02      # Assumed noise on high-fidelity (DFT) data
+    n_inducing: 500           # Sparse GP inducing points
+
+  split:
+    train: 0.8
+    val: 0.1
+    test: 0.1
+    seed: 42

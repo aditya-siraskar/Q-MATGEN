@@ -1,0 +1,78 @@
+name: qmatgen
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+
+dependencies:
+  - python=3.11
+  - pip
+
+  # PyTorch (CUDA 12.1)
+  - pytorch>=2.2.0
+  - torchvision
+  - pytorch-cuda=12.1
+
+  # Scientific stack
+  - numpy>=1.26
+  - scipy>=1.12
+  - scikit-learn>=1.4
+  - matplotlib>=3.8
+  - seaborn
+
+  # Materials science
+  - pymatgen>=2024.1
+  - ase>=3.23
+
+  # Visualization
+  - pyvista>=0.43
+  - plotly>=5.18
+  - umap-learn>=0.5
+
+  # Jupyter
+  - jupyterlab>=4.0
+  - ipywidgets
+  - nglview
+
+  - pip:
+    # PyTorch Geometric ecosystem
+    - torch-geometric>=2.5.0
+    - torch-scatter
+    - torch-sparse
+    - torch-cluster
+
+    # E(3)-equivariant neural networks
+    - e3nn>=0.5.1
+
+    # Materials Project API
+    - mp-api>=0.41
+
+    # JARVIS database
+    - jarvis-tools>=2024.1
+
+    # Gaussian processes & Bayesian optimization
+    - gpytorch>=1.11
+    - botorch>=0.9
+
+    # Diffusion / generative
+    # (custom implementation; tqdm for progress)
+    - tqdm>=4.66
+
+    # XAI
+    - captum>=0.7
+
+    # Experiment tracking
+    - wandb>=0.16
+
+    # Config management
+    - hydra-core>=1.3
+    - omegaconf>=2.3
+
+    # DFT templating
+    - jinja2>=3.1
+
+    # Utilities
+    - rich>=13.0
+    - pydantic>=2.5
+    - python-dotenv>=1.0

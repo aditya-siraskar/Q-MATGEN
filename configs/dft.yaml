@@ -1,0 +1,23 @@
+dft:
+  qe_bin: "pw.x"
+  mpirun: "mpirun"
+  n_cores: 8
+  pseudo_dir: "/opt/qe/pseudopotentials/pbe"
+  work_dir: "dft_jobs/runs"
+
+  scf:
+    ecutwfc: 60.0             # kinetic energy cutoff (Ry)
+    ecutrho_factor: 8         # ecutrho = ecutwfc * factor
+    kpoints: [8, 8, 8]
+    conv_thr: 1.0e-8
+    mixing_beta: 0.3
+    occupations: "smearing"
+    smearing: "mv"
+    degauss: 0.01
+
+  bands:
+    nbnd: 30
+    kpath_npoints: 100        # points along each k-path segment
+
+  # Candidates to validate (top-K from generation)
+  top_k_candidates: 10

@@ -1,0 +1,38 @@
+&CONTROL
+  calculation = 'scf'
+  prefix = '{{ material_id }}'
+  outdir = '{{ work_dir }}/{{ material_id }}/out'
+  pseudo_dir = '{{ pseudo_dir }}'
+  verbosity = 'high'
+/
+&SYSTEM
+  ibrav = 0
+  nat = {{ nat }}
+  ntyp = {{ ntyp }}
+  ecutwfc = {{ ecutwfc }}
+  ecutrho = {{ ecutrho }}
+  occupations = 'smearing'
+  smearing = 'mv'
+  degauss = 0.01
+/
+&ELECTRONS
+  conv_thr = 1.0d-8
+  mixing_beta = 0.3
+/
+ATOMIC_SPECIES
+{% for elem, mass, pseudo in atomic_species %}
+  {{ elem }}  {{ mass }}  {{ pseudo }}
+{% endfor %}
+
+CELL_PARAMETERS angstrom
+{% for row in cell_params %}
+  {{ row[0] }}  {{ row[1] }}  {{ row[2] }}
+{% endfor %}
+
+ATOMIC_POSITIONS crystal
+{% for sym, coord in atomic_positions %}
+  {{ sym }}  {{ coord[0] }}  {{ coord[1] }}  {{ coord[2] }}
+{% endfor %}
+
+K_POINTS automatic
+  {{ kx }} {{ ky }} {{ kz }}  0 0 0

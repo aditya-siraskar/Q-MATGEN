@@ -1,0 +1,27 @@
+run_name: "qmatgen-v1"
+project: "q-matgen"
+
+data:
+  train_dir: "data/processed/train"
+  val_dir:   "data/processed/val"
+  test_dir:  "data/processed/test"
+
+epochs: 200
+batch_size: 32
+lr: 1.0e-3
+weight_decay: 1.0e-5
+grad_clip: 10.0
+checkpoint_dir: "outputs/checkpoints"
+
+# Loss weights: L_total = α·L_MSE + β·L_physics + γ·L_stability
+loss_weights:
+  alpha: 1.0
+  beta:  0.3
+  gamma: 0.5
+
+scheduler:
+  type: "cosine"          # "cosine" | "plateau"
+  warmup_epochs: 10
+
+# Semi-supervised: fraction of training data with labels
+label_fraction: 0.3

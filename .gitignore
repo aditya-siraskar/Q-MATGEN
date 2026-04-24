@@ -1,0 +1,59 @@
+# Environment & secrets
+.env
+*.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.installed.cfg
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# Data — raw downloads and processed graphs (too large for git)
+data/raw/
+data/processed/
+data/generated/
+
+# Model outputs — checkpoints, generated structures, plots
+outputs/checkpoints/
+outputs/generated_structures/
+outputs/plots/
+outputs/reports/
+
+# DFT job files (input/output, can be large)
+dft_jobs/runs/
+dft_jobs/*.out
+dft_jobs/*.in
+dft_jobs/pwscf*
+dft_jobs/tmp/
+
+# Weights & Biases local cache
+wandb/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# LibreOffice lock files
+.~lock.*
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
