@@ -220,5 +220,6 @@ MIT License — see [LICENSE](LICENSE) for details.
 
 ## Author
 
+Aditya Siraskar - M.Tech Data Science  
 Utkarsh Sinha - M.Tech Data Science  
-Aditya Siraskar - M.Tech Data Science
+
