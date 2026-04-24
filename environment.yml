@@ -1,7 +1,6 @@
 name: qmatgen
 channels:
   - pytorch
-  - nvidia
   - conda-forge
   - defaults
 
@@ -9,10 +8,9 @@ dependencies:
   - python=3.11
   - pip
 
-  # PyTorch (CUDA 12.1)
+  # PyTorch
   - pytorch>=2.2.0
   - torchvision
-  - pytorch-cuda=12.1
 
   # Scientific stack
   - numpy>=1.26
@@ -38,9 +36,6 @@ dependencies:
   - pip:
     # PyTorch Geometric ecosystem
     - torch-geometric>=2.5.0
-    - torch-scatter
-    - torch-sparse
-    - torch-cluster
 
     # E(3)-equivariant neural networks
     - e3nn>=0.5.1

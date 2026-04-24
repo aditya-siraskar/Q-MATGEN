@@ -5,19 +5,18 @@
 
 set -e
 
-# Your miniconda is at /mnt/parta/miniconda3 (on the HDD)
-CONDA_PATH="${CONDA_PATH:-/mnt/parta/miniconda3/bin/conda}"
+# Try to find conda in PATH, otherwise use CONDA_PATH
+CONDA_PATH="${CONDA_PATH:-$(command -v conda || echo "")}"
 
-if [ ! -f "$CONDA_PATH" ]; then
-    echo "ERROR: conda not found at $CONDA_PATH"
+if [ -z "$CONDA_PATH" ] || [ ! -f "$CONDA_PATH" ]; then
+    echo "ERROR: conda not found in PATH."
     echo "       Override with: CONDA_PATH=/path/to/conda bash setup.sh"
     exit 1
 fi
 
-CONDA_BASE="$(dirname $(dirname $CONDA_PATH))"
 echo "==> Using conda at: $CONDA_PATH"
 echo "==> Creating conda environment 'qmatgen' from environment.yml..."
-"$CONDA_PATH" env create -p "$CONDA_BASE/envs/qmatgen" -f environment.yml --force
+"$CONDA_PATH" env create -f environment.yml
 
 echo ""
 echo "==> Installing Q-MatGen package in editable mode..."
