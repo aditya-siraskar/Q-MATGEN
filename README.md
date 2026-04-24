@@ -217,3 +217,8 @@ MIT License — see [LICENSE](LICENSE) for details.
 - [PyTorch Geometric](https://pyg.org/) for graph learning infrastructure
 - [Captum](https://captum.ai/) for model interpretability
 - [Quantum ESPRESSO](https://www.quantum-espresso.org/) for DFT calculations
+
+## Author
+
+Utkarsh Sinha - M.Tech Data Science  
+Aditya Siraskar - M.Tech Data Science
