@@ -1,38 +1,112 @@
 """
 Parse and analyze electronic band structures from QE calculations.
 Extracts bandgap and compares with GNN predictions.
+
+Parsing reads the pw.x text output directly rather than going through
+pymatgen's PWOutput, which does not reliably expose per-k-point eigenvalues.
 """
 
+import re
 import numpy as np
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional, Tuple
 
-from pymatgen.io.pwscf import PWOutput
+# "     highest occupied, lowest unoccupied level (ev):     5.1234    7.8901"
+_HOMO_LUMO_RE = re.compile(
+    r"highest occupied, lowest unoccupied level \(ev\):\s*"
+    r"([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)"
+)
+# "     the Fermi energy is     6.5432 ev"
+_FERMI_RE = re.compile(r"the Fermi energy is\s*([-+]?\d*\.?\d+)\s*ev")
+# "          k = 0.0000 0.0000 0.0000 (   869 PWs)   bands (ev):"
+_KPOINT_RE = re.compile(r"bands \(ev\):")
+_FLOAT_RE = re.compile(r"[-+]?\d*\.\d+|[-+]?\d+")
 
 
 class BandStructureAnalyzer:
 
+    METALLIC_THRESHOLD_EV = 0.01
+
+    def _parse_eigenvalues(self, lines: List[str]) -> List[np.ndarray]:
+        """Collect per-k-point eigenvalue arrays from `bands (ev):` blocks."""
+        blocks: List[np.ndarray] = []
+        i = 0
+        while i < len(lines):
+            if _KPOINT_RE.search(lines[i]):
+                values: List[float] = []
+                j = i + 1
+                # Numbers follow, possibly after a blank line, until a line
+                # that is neither blank nor purely numeric.
+                while j < len(lines):
+                    stripped = lines[j].strip()
+                    if not stripped:
+                        if values:
+                            break
+                        j += 1
+                        continue
+                    if not re.fullmatch(r"[-+0-9.eEdD\s*]+", stripped):
+                        break
+                    found = _FLOAT_RE.findall(stripped)
+                    if not found:
+                        break
+                    values.extend(float(v) for v in found)
+                    j += 1
+                if values:
+                    blocks.append(np.array(values))
+                i = j
+            else:
+                i += 1
+        return blocks
+
     def extract_bandgap(self, bands_output_path: str) -> Optional[float]:
         """
-        Extract bandgap (eV) from QE bands output.
-        Returns None if the material is metallic (gap < 10 meV).
+        Extract the bandgap (eV) from a pw.x nscf/bands output.
+
+        Returns None if the file is unusable or the material is metallic
+        (gap below METALLIC_THRESHOLD_EV).
         """
-        output = PWOutput(bands_output_path)
-        eigenvalues = output.eigenvalues
-        efermi = output.efermi
+        path = Path(bands_output_path)
+        if not path.exists():
+            print(f"[Bands] Missing output: {path}")
+            return None
 
-        vbm = -np.inf
-        cbm = +np.inf
+        text = path.read_text(errors="ignore")
+        lines = text.splitlines()
 
-        for spin_eigenvals in eigenvalues.values():
-            for kpt_eigenvals in spin_eigenvals:
-                occupied   = kpt_eigenvals[kpt_eigenvals <= efermi]
-                unoccupied = kpt_eigenvals[kpt_eigenvals > efermi]
-                if len(occupied)   > 0: vbm = max(vbm, occupied.max())
-                if len(unoccupied) > 0: cbm = min(cbm, unoccupied.min())
+        # Preferred: QE states HOMO and LUMO explicitly.
+        matches = _HOMO_LUMO_RE.findall(text)
+        if matches:
+            homo, lumo = (float(v) for v in matches[-1])
+            gap = lumo - homo
+            print(f"[Bands] {path.name}: HOMO={homo:.4f} LUMO={lumo:.4f} gap={gap:.4f} eV")
+            return gap if gap > self.METALLIC_THRESHOLD_EV else None
+
+        # Fallback: reconstruct the gap from eigenvalues around E_F.
+        fermi = _FERMI_RE.findall(text)
+        blocks = self._parse_eigenvalues(lines)
+        if not fermi or not blocks:
+            print(f"[Bands] {path.name}: no eigenvalues or Fermi level found")
+            return None
+
+        efermi = float(fermi[-1])
+        vbm, cbm = -np.inf, np.inf
+        for eigenvalues in blocks:
+            occupied = eigenvalues[eigenvalues <= efermi]
+            unoccupied = eigenvalues[eigenvalues > efermi]
+            if occupied.size:
+                vbm = max(vbm, occupied.max())
+            if unoccupied.size:
+                cbm = min(cbm, unoccupied.min())
+
+        if not np.isfinite(vbm) or not np.isfinite(cbm):
+            print(f"[Bands] {path.name}: incomplete band occupation "
+                  f"(increase nbnd?)")
+            return None
 
         gap = cbm - vbm
-        return gap if gap > 0.01 else None
+        print(f"[Bands] {path.name}: E_F={efermi:.4f} VBM={vbm:.4f} "
+              f"CBM={cbm:.4f} gap={gap:.4f} eV")
+        return gap if gap > self.METALLIC_THRESHOLD_EV else None
 
     def compute_mae(
         self,
@@ -44,7 +118,10 @@ class BandStructureAnalyzer:
             if mat_id in dft_results and dft_results[mat_id] is not None:
                 errors.append(abs(pred_gap - dft_results[mat_id]))
 
-        mae = np.mean(errors) if errors else float("inf")
+        if not errors:
+            print("\n[Validation] No overlapping predictions and DFT results.")
+            return float("inf")
+
+        mae = float(np.mean(errors))
         print(f"\n[Validation] Bandgap MAE = {mae:.4f} eV over {len(errors)} materials")
-        print(f"[Validation] Target < 0.1 eV | {'PASS' if mae < 0.1 else 'FAIL'}")
         return mae

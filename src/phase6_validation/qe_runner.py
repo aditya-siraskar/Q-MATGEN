@@ -87,10 +87,58 @@ class QuantumESPRESSORunner:
         print(f"[QE] SCF input → {input_path}")
         return input_path
 
-    def run_scf(self, material_id: str) -> dict:
-        run_dir     = self.work_dir / material_id
-        input_path  = run_dir / "scf.in"
-        output_path = run_dir / "scf.out"
+    def generate_nscf_input(
+        self,
+        structure: Structure,
+        material_id: str,
+        ecutwfc: float = 60.0,
+        kpoints: Optional[list] = None,
+        nbnd: Optional[int] = None,
+    ) -> Path:
+        """
+        Non-self-consistent run on a denser k-mesh, reusing the SCF charge density.
+
+        This is the step that actually produces eigenvalues; without it there is
+        no band structure to extract a gap from.
+        """
+        kpoints = kpoints or [12, 12, 12]
+        run_dir = self.work_dir / material_id
+        run_dir.mkdir(exist_ok=True)
+
+        system = {
+            "ecutwfc": ecutwfc,
+            "ecutrho": ecutwfc * 8,
+            "occupations": "smearing",
+            "smearing": "mv",
+            "degauss": 0.01,
+        }
+        if nbnd:
+            system["nbnd"] = int(nbnd)
+
+        pw_input = PWInput(
+            structure=structure,
+            pseudo=self._get_pseudos(structure),
+            control={
+                "calculation": "nscf",
+                "outdir": str(run_dir / "out"),
+                "pseudo_dir": str(self.pseudo_dir),
+                "prefix": material_id,
+                "verbosity": "high",
+            },
+            system=system,
+            electrons={"conv_thr": 1.0e-8, "diago_full_acc": True},
+            kpoints_grid=kpoints,
+        )
+
+        input_path = run_dir / "nscf.in"
+        pw_input.write_file(str(input_path))
+        print(f"[QE] NSCF input → {input_path}")
+        return input_path
+
+    def _run_pw(self, material_id: str, stem_in: str, stem_out: str) -> Path:
+        run_dir = self.work_dir / material_id
+        input_path = run_dir / stem_in
+        output_path = run_dir / stem_out
 
         cmd = (f"mpirun -np {self.n_cores} {self.qe_bin} "
                f"< {input_path} > {output_path}")
@@ -98,7 +146,17 @@ class QuantumESPRESSORunner:
 
         result = subprocess.run(cmd, shell=True, capture_output=True, text=True)
         if result.returncode != 0:
-            raise RuntimeError(f"QE SCF failed:\n{result.stderr}")
+            tail = ""
+            if output_path.exists():
+                tail = "\n".join(output_path.read_text().splitlines()[-25:])
+            raise RuntimeError(
+                f"QE {stem_in} failed (exit {result.returncode}):\n"
+                f"{result.stderr[-2000:]}\n--- {stem_out} tail ---\n{tail}"
+            )
+        return output_path
+
+    def run_scf(self, material_id: str) -> dict:
+        output_path = self._run_pw(material_id, "scf.in", "scf.out")
 
         total_energy = None
         with open(output_path) as f:
@@ -108,3 +166,7 @@ class QuantumESPRESSORunner:
 
         print(f"[QE] {material_id}: E_total = {total_energy} Ry")
         return {"material_id": material_id, "total_energy_ry": total_energy}
+
+    def run_nscf(self, material_id: str) -> Path:
+        """Run the NSCF step. Writes `bands.out`, which the analyser parses."""
+        return self._run_pw(material_id, "nscf.in", "bands.out")

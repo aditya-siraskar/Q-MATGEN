@@ -36,16 +36,22 @@ class PhononAnalyzer:
         run_dir = self.work_dir / material_id
         run_dir.mkdir(exist_ok=True)
 
+        # Two deliberate omissions:
+        #   amass  - left unset so ph.x uses the true isotopic masses from the
+        #            pseudopotentials. Hardcoding amass(1)=1.0 scaled every
+        #            frequency by sqrt(m_true/1 amu) (~3.5x for C, ~5.3x for Si),
+        #            making the stability verdict meaningless.
+        #   epsil  - dielectric response requires an insulating, unsmeared
+        #            ground state; the SCF here uses Marzari-Vanderbilt smearing,
+        #            so ph.x aborts if epsil is on.
         ph_input = f"""phonon calculation at Gamma
  &inputph
   tr2_ph = 1.0d-14,
   prefix = '{material_id}',
   outdir = '{run_dir}/out',
-  epsil = .true.,
   trans = .true.,
   asr = 'simple',
   fildyn = '{run_dir}/dyn',
-  amass(1) = 1.0,
  /
 0.0 0.0 0.0
 """

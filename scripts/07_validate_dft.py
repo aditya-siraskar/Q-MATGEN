@@ -37,12 +37,20 @@ def load_generated_structures(n: int = 10) -> list:
 
 
 def load_ai_predictions(material_ids: list) -> dict:
-    """Load GNN predictions for the generated candidates."""
+    """
+    Load GNN predictions for the generated candidates.
+
+    Returns {} when unavailable. The previous behaviour — filling every material
+    with the same constant — produced a zero-variance vector, so any Pearson
+    correlation computed against it was NaN and any MAE was meaningless.
+    """
     pred_path = Path("outputs/reports/ai_predictions.json")
     if pred_path.exists():
         return json.loads(pred_path.read_text())
-    # Fallback: return dummy predictions for testing
-    return {mid: {"band_gap": 3.5, "t2_proxy": 0.7} for mid in material_ids}
+    print(f"[DFT] WARNING: {pred_path} not found — no AI predictions to compare "
+          f"against. DFT results will still be computed and saved, but "
+          f"MAE/correlation will be skipped.")
+    return {}
 
 
 def main(config_path: str):
@@ -82,6 +90,17 @@ def main(config_path: str):
             })
             qe.run_scf(mat_id)
 
+            # NSCF on a denser mesh — this is what produces the eigenvalues.
+            # Without it bands.out never exists and no gap can be extracted.
+            nscf_kpts = [max(2 * k, 8) for k in cfg["scf"].get("kpoints", [8, 8, 8])]
+            qe.generate_nscf_input(
+                struct, mat_id,
+                ecutwfc=cfg["scf"].get("ecutwfc", 60.0),
+                kpoints=nscf_kpts,
+                nbnd=cfg.get("bands", {}).get("nbnd"),
+            )
+            qe.run_nscf(mat_id)
+
             # Band structure
             bands_out = Path(cfg["work_dir"]) / mat_id / "bands.out"
             if bands_out.exists():
@@ -105,10 +124,21 @@ def main(config_path: str):
     valid_pairs = [
         (mat_id, ai_preds[mat_id]["band_gap"], dft_bandgaps[mat_id])
         for mat_id in material_ids
-        if dft_bandgaps.get(mat_id) is not None
+        if dft_bandgaps.get(mat_id) is not None and mat_id in ai_preds
     ]
 
-    if valid_pairs:
+    # Save the DFT gaps regardless — they are the expensive artefact.
+    Path("outputs/reports").mkdir(parents=True, exist_ok=True)
+    Path("outputs/reports/dft_bandgaps.json").write_text(
+        json.dumps(dft_bandgaps, indent=2)
+    )
+
+    if len(valid_pairs) < 2:
+        print(f"[DFT] Only {len(valid_pairs)} matched prediction/DFT pair(s); "
+              f"skipping MAE and correlation (correlation needs >= 2 points "
+              f"with nonzero variance).")
+
+    if len(valid_pairs) >= 2:
         mids, ai_bg, dft_bg = zip(*valid_pairs)
         ai_bg  = np.array(ai_bg,  dtype=float)
         dft_bg = np.array(dft_bg, dtype=float)

@@ -114,7 +114,7 @@ git clone https://github.com/<your-username>/Q-MATGEN.git
 cd Q-MATGEN
 
 # Set up the conda environment (installs all dependencies)
-bash setup.sh
+bash setup.sh   # conda; on Kaggle use requirements-kaggle.txt instead
 
 # If conda is not on your PATH, point to it explicitly:
 # CONDA_PATH=/path/to/miniconda3/bin/conda bash setup.sh
@@ -136,15 +136,21 @@ cp .env.example .env
 Run the scripts in order. Each phase writes its outputs to `data/` or `outputs/` for the next phase to consume.
 
 ```bash
+# Sanity check: regression tests for the previously blocking defects
+python tests/test_fixes.py
+
 # Phase 1 — Fetch crystal structures from MP and JARVIS
 python scripts/01_fetch_data.py
 
-# Phase 2 — Build crystal graphs and train the equivariant GNN
-python scripts/02_build_graphs.py
-python scripts/03_train_gnn.py
+# Phase 1b — Build crystal graphs (dedupes MP against JARVIS first)
+python scripts/02_build_graphs.py --max-structures 4000
 
-# Phase 3 — Generate novel structures via diffusion
-python scripts/04_run_diffusion.py
+# Phase 2 — Train the equivariant GNN
+python scripts/03_train_gnn.py --epochs 40
+
+# Phase 3 — Train the diffusion model, then generate
+python scripts/03b_train_diffusion.py --epochs 40
+python scripts/04_run_diffusion.py --n-structures 200
 
 # Phase 4 — Active learning: rank candidates, query oracle, retrain
 python scripts/05_active_learning.py
@@ -156,11 +162,63 @@ python scripts/06_explain_xai.py
 python scripts/07_validate_dft.py
 ```
 
-Configuration for each phase lives in `configs/`. Override any parameter at runtime using Hydra syntax:
+Configuration lives in `configs/`. Scripts read YAML directly and expose the
+parameters you are most likely to change as command-line flags:
 
 ```bash
-python scripts/03_train_gnn.py model.num_layers=6 training.lr=1e-4
+python scripts/03_train_gnn.py --epochs 40 --batch-size 16
+python scripts/02_build_graphs.py --max-structures 2000 --crystal-nn
+python scripts/04_run_diffusion.py --n-structures 500 --ddim-steps 100
 ```
+
+Run any script with `--help` for the full list.
+
+---
+
+## Running on Kaggle
+
+A GTX-class 4 GB laptop GPU is tight for Phase 2/3. `notebooks/kaggle_qmatgen.ipynb`
+runs the full pipeline on a free Kaggle P100 session:
+
+1. Settings → Accelerator → **GPU P100**, and **Internet: ON**
+2. Add-ons → Secrets → add `MP_API_KEY`
+3. Upload this repo as a Kaggle Dataset (or clone it in the first cell)
+4. Run all
+
+Dependencies for that environment are in `requirements-kaggle.txt` — a smaller
+list than `environment.yml`, derived from the imports the code actually performs.
+Notably `torch-scatter`/`torch-sparse`/`torch-cluster` are **not** required.
+
+---
+
+## Status and known limitations
+
+Read this before quoting any number from this pipeline.
+
+- **`t2_proxy` is a placeholder, not a coherence prediction.** It is defined as
+  `clip(band_gap / 10, 0, 1)` in `scripts/02_build_graphs.py`, a deterministic
+  function of the bandgap. A model trained on it is learning the bandgap twice.
+  Report bandgap results; do not describe this as predicting $T_2$. A real
+  descriptor needs nuclear-spin-free isotopic abundance weighted by hyperfine
+  tensors.
+- **Co-kriging is fitted but not applied.** `run_cokriging()` trains the
+  multi-fidelity model, then label construction uses the raw source bandgap.
+- **The active-learning oracle is a mock** that perturbs existing labels. The
+  loop also retrains on newly-labelled data only, discarding the base training
+  set, so its convergence curve does not demonstrate DFT savings.
+- **`novelty_score` returns 1.0 when `known_structures` is empty**, which is the
+  default in `07_validate_dft.py`. Wire the training corpus in before quoting it.
+- **Diffusion runs a Euclidean DDPM**, with coordinates wrapped once at the end
+  of sampling. The principled treatment is a wrapped-normal score model on the
+  3-torus (DiffCSP, Jiao et al. 2023).
+- **Phase 6 Γ-point phonons cannot detect most instabilities** — soft modes
+  usually appear at zone boundaries. A q-mesh plus `q2r.x`/`matdyn.x` is needed
+  for a real stability claim.
+- **`PSEUDO_MAP` covers 8 elements**; candidates containing anything else raise
+  during DFT validation.
+
+`docs/Q-MatGen_Engineering_Interview_Guide.md` documents the architecture,
+mathematics, and a full defect register with file:line citations.
 
 ---
 

@@ -52,12 +52,35 @@ class EquivariantConvLayer(nn.Module):
             normalization="component",
         )
 
+        # Enumerate the valid Clebsch-Gordan paths (node feature) x (edge SH).
+        # e3nn wants an explicit instruction list, one entry per path:
+        #   (index_in1, index_in2, index_out, connection_mode, has_weight)
+        # "uvu" preserves the input multiplicity, so a path from a `mul`-fold
+        # input contributes `mul` copies of ir_out to an intermediate space;
+        # linear_out then projects that space down to irreps_out.
+        irreps_mid, instructions = [], []
+        for i, (mul, ir_in) in enumerate(self.irreps_in):
+            for j, (_, ir_edge) in enumerate(self.irreps_sh):
+                for ir_out in ir_in * ir_edge:
+                    if ir_out in self.irreps_out:
+                        instructions.append((i, j, len(irreps_mid), "uvu", True))
+                        irreps_mid.append((mul, ir_out))
+
+        # TensorProduct requires irreps_out sorted by (l, p); re-index accordingly.
+        irreps_mid, permutation, _ = Irreps(irreps_mid).sort()
+        instructions = sorted(
+            [(i1, i2, permutation[k], mode, w) for i1, i2, k, mode, w in instructions],
+            key=lambda instr: instr[2],
+        )
+        self.irreps_mid = irreps_mid
+
         self.tp = TensorProduct(
             irreps_in1=self.irreps_in,
             irreps_in2=self.irreps_sh,
-            irreps_out=self.irreps_out,
-            instructions="uvu",
-            shared_weights=False,
+            irreps_out=irreps_mid,
+            instructions=instructions,
+            internal_weights=False,   # weights come from the radial network
+            shared_weights=False,     # ...and are per-edge, not shared
         )
 
         self.radial_net = FullyConnectedNet(
@@ -65,7 +88,7 @@ class EquivariantConvLayer(nn.Module):
             act=torch.nn.SiLU(),
         )
 
-        self.linear_out = Linear(self.irreps_out, self.irreps_out)
+        self.linear_out = Linear(irreps_mid, self.irreps_out)
 
     def forward(
         self,

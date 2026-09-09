@@ -147,6 +147,9 @@ class CrystalDiffusion(nn.Module):
     Sampling: iterative DDIM (Song et al. 2021) for fast generation.
     """
 
+    # Floor on alpha_bar during sampling; see the note in sample_ddim.
+    ALPHA_BAR_FLOOR = 1e-4
+
     def __init__(
         self,
         n_atom_types: int = 89,
@@ -192,9 +195,15 @@ class CrystalDiffusion(nn.Module):
             eps_lattice = torch.randn_like(lattice_0)
         lattice_t = sqrt_ab_l * lattice_0 + sqrt_1mab_l * eps_lattice
 
-        # Wrap fractional coordinates to [0,1)
-        coords_t = coords_t % 1.0
-
+        # NOTE: coordinates are deliberately NOT wrapped into [0,1) here.
+        # Wrapping makes the epsilon-prediction target ill-posed: eps and eps + k
+        # (k integer) produce the same x_t, so the regression target stops being
+        # a function of the network input. It also gives the forward process a
+        # Uniform[0,1) terminal distribution while sampling starts from N(0, I).
+        # Keeping the process Euclidean makes training and sampling consistent;
+        # coordinates are wrapped once at the end of sampling instead.
+        # The principled alternative is a wrapped-normal score model on the
+        # 3-torus (DiffCSP, Jiao et al. 2023) -- a larger change, not a bug fix.
         return coords_t, lattice_t, eps_coord, eps_lattice
 
     def p_losses(
@@ -279,30 +288,49 @@ class CrystalDiffusion(nn.Module):
         coords = torch.randn(atom_types.shape[0], 3, device=device)
         lattice = lattice_init.clone()
 
-        # DDIM timestep sequence (evenly spaced)
-        timesteps = torch.linspace(self.T - 1, 0, ddim_steps, dtype=torch.long)
+        # DDIM timestep sequence (evenly spaced, descending to 0)
+        timesteps = torch.linspace(self.T - 1, 0, ddim_steps).long()
+        one = torch.tensor(1.0, device=device)
 
         for i, t_val in enumerate(timesteps):
             t = t_val.expand(B).to(device)
 
             eps_coord, eps_lattice = self.denoiser(coords, atom_types, t, lattice, batch)
 
-            # Optional physics guidance via gradient
+            # Optional physics guidance via gradient.
+            # torch.enable_grad() is required: this method runs under @torch.no_grad(),
+            # so without it no autograd graph is recorded and torch.autograd.grad
+            # raises "does not require grad".
             if guidance_fn is not None:
-                coords_req = coords.detach().requires_grad_(True)
-                g_loss = guidance_fn(coords_req, atom_types, lattice, batch)
-                g_grad = torch.autograd.grad(g_loss, coords_req)[0]
-                eps_coord = eps_coord - guidance_scale * g_grad.detach()
+                with torch.enable_grad():
+                    coords_req = coords.detach().requires_grad_(True)
+                    g_loss = guidance_fn(coords_req, atom_types, lattice, batch)
+                    g_grad = torch.autograd.grad(g_loss, coords_req)[0]
+                # Classifier-guidance scaling is schedule-aware: the shift applied
+                # to eps carries a sqrt(1 - alpha_bar_t) factor.
+                ab_now = self.schedule.alpha_bar[t_val]
+                eps_coord = eps_coord - guidance_scale * (1 - ab_now).sqrt() * g_grad.detach()
 
-            # DDIM update
-            ab_t = self.schedule.alpha_bar[t_val]
-            ab_prev = self.schedule.alpha_bar[max(t_val - (self.T // ddim_steps), 0)]
+            # DDIM update. alpha_bar_prev must come from the NEXT timestep actually
+            # visited, not from a fixed stride of T // ddim_steps -- linspace spacing
+            # is (T-1)/(ddim_steps-1), which does not equal that stride in general.
+            # alpha_bar_t approaches 0 at the start of the reverse process under a
+            # cosine schedule, so dividing by its square root amplifies any error
+            # without a floor. Clamping keeps the first steps finite.
+            ab_t = self.schedule.alpha_bar[t_val].clamp(min=self.ALPHA_BAR_FLOOR)
+            ab_prev = self.schedule.alpha_bar[timesteps[i + 1]] if i + 1 < len(timesteps) else one
 
-            x0_pred = (coords - (1 - ab_t).sqrt() * eps_coord[..., :3]) / ab_t.sqrt()
-            coords  = ab_prev.sqrt() * x0_pred + (1 - ab_prev).sqrt() * eps_coord[..., :3]
-            coords  = coords % 1.0
+            # Static thresholding (Ho et al. 2020): project the predicted x_0 back
+            # onto the data range each step. Both modalities are normalised to
+            # [0, 1] by CrystalGraphBuilder -- fractional coordinates by
+            # definition, lattice parameters by the /20 A and /180 deg scaling.
+            # Without this the trajectory diverges and downstream consumers see
+            # absurd cells (order 1e5 A) or NaN.
+            x0_pred = ((coords - (1 - ab_t).sqrt() * eps_coord) / ab_t.sqrt()).clamp(0.0, 1.0)
+            coords = ab_prev.sqrt() * x0_pred + (1 - ab_prev).sqrt() * eps_coord
 
-            l0_pred = (lattice - (1 - ab_t).sqrt() * eps_lattice) / ab_t.sqrt()
+            l0_pred = ((lattice - (1 - ab_t).sqrt() * eps_lattice) / ab_t.sqrt()).clamp(0.0, 1.0)
             lattice = ab_prev.sqrt() * l0_pred + (1 - ab_prev).sqrt() * eps_lattice
 
-        return coords, lattice
+        # Wrap into the unit cell once, at the end (see note in q_sample).
+        return coords % 1.0, lattice

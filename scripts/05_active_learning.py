@@ -28,7 +28,9 @@ def mock_oracle(idx: int, data) -> dict:
     Returns noisy "DFT" labels by slightly perturbing existing labels.
     """
     noise = lambda: random.gauss(0, 0.05)
-    base = data.y.numpy() if data.y is not None else [2.0, 0.02, -2.0, 0.5]
+    # .reshape(-1): y is stored as (1, 4) so it collates to (B, 4); flatten
+    # before scalar indexing.
+    base = data.y.reshape(-1).numpy() if data.y is not None else [2.0, 0.02, -2.0, 0.5]
     return {
         "band_gap":         max(0.0, float(base[0]) + noise()),
         "e_hull":           max(0.0, float(base[1]) + noise()),
@@ -40,6 +42,10 @@ def mock_oracle(idx: int, data) -> dict:
 def main():
     with open("configs/training.yaml") as f:
         cfg = yaml.safe_load(f)
+    # Model hyperparameters live in configs/model.yaml; training.yaml has no
+    # "model" key (cfg["model"] previously raised KeyError).
+    with open("configs/model.yaml") as f:
+        model_cfg = yaml.safe_load(f)["model"]
 
     device_str = "cuda" if torch.cuda.is_available() else "cpu"
     device = torch.device(device_str)
@@ -55,8 +61,8 @@ def main():
     unlabeled_pool = list(CrystalDataset("data/processed/train", label_fraction=1.0))
 
     model = EquivariantGNN(
-        irreps_hidden=cfg["model"]["irreps_hidden"],
-        num_layers=cfg["model"]["num_layers"],
+        irreps_hidden=model_cfg["irreps_hidden"],
+        num_layers=model_cfg["num_layers"],
     ).to(device)
     head = PropertyHead(input_dim=128,
                         output_keys=["band_gap", "e_hull", "formation_energy", "t2_proxy"]

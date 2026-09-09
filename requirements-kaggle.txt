@@ -1,0 +1,49 @@
+# Q-MatGen dependencies for Kaggle notebooks.
+#
+# Kaggle images already ship torch (CUDA), numpy, scipy, scikit-learn,
+# matplotlib, pandas, tqdm and pyyaml -- do NOT reinstall torch, it will
+# either take forever or break the CUDA build.
+#
+#   pip install -q -r requirements-kaggle.txt
+#
+# This list is derived from the imports the code actually performs. Several
+# packages named in environment.yml are never imported and are omitted here:
+#   captum        - integrated_gradients.py is hand-rolled, not Captum-based
+#   hydra-core    - scripts use plain yaml.safe_load + argparse, not Hydra
+#   omegaconf     - same
+#   jinja2        - qe_runner builds inputs via pymatgen PWInput
+#   ase           - not imported anywhere
+#   torch-scatter / torch-sparse / torch-cluster
+#                 - only global_mean_pool and native scatter_add_ are used, and
+#                   these three are the hardest wheels to install correctly
+
+# Equivariant neural networks + graph plumbing
+e3nn>=0.5.1
+torch-geometric>=2.5.0
+
+# Crystal structures and databases
+pymatgen>=2024.1
+mp-api>=0.41
+jarvis-tools>=2024.1
+
+# Gaussian processes (Phase 1 co-kriging)
+gpytorch>=1.11
+
+# Experiment tracking + config
+wandb>=0.16
+python-dotenv>=1.0
+
+# Dimensionality reduction (Phase 5 UMAP plots)
+umap-learn>=0.5
+
+# ---------------------------------------------------------------------------
+# Optional, install only if you need them:
+#
+#   botorch>=0.9     Phase 4 latent-space Bayesian optimisation. Pins torch
+#                    versions aggressively and can downgrade Kaggle's CUDA
+#                    build. Nothing in scripts/ imports it today.
+#
+#   pyvista>=0.43    3D crystal renders. Needs OpenGL libraries that headless
+#                    Kaggle sessions lack; visualizer.py degrades gracefully
+#                    when it is absent.
+# ---------------------------------------------------------------------------

@@ -97,9 +97,11 @@ class ActiveLearningLoop:
             for idx in selected:
                 labels = self.oracle_fn(idx, self.pool[idx])
                 data = self.pool[idx]
+                # Shape (1, 4) to match CrystalGraphBuilder, so PyG collates
+                # to (B, 4) rather than (B*4,).
                 data.y = torch.tensor(
-                    [labels.get(k, 0.0) for k in
-                     ["band_gap", "e_hull", "formation_energy", "t2_proxy"]],
+                    [[labels.get(k, 0.0) for k in
+                      ["band_gap", "e_hull", "formation_energy", "t2_proxy"]]],
                     dtype=torch.float32,
                 )
                 data.labeled = torch.tensor(True)

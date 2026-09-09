@@ -71,9 +71,19 @@ class KPITracker:
         return float(mae)
 
     def compute_correlation(self, predicted: np.ndarray, actual: np.ndarray) -> float:
-        corr = np.corrcoef(predicted, actual)[0, 1]
+        predicted = np.asarray(predicted, dtype=float)
+        actual = np.asarray(actual, dtype=float)
+
+        # Pearson r is undefined for fewer than 2 points or a constant vector;
+        # np.corrcoef returns NaN there rather than raising.
+        if predicted.size < 2 or predicted.std() == 0 or actual.std() == 0:
+            print("[KPI] Pearson Correlation: undefined "
+                  "(need >= 2 points and nonzero variance in both series)")
+            return float("nan")
+
+        corr = float(np.corrcoef(predicted, actual)[0, 1])
         print(f"[KPI] Pearson Correlation: {corr:.4f}")
-        return float(corr)
+        return corr
 
     def generate_report(
         self,

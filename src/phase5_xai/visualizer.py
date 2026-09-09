@@ -97,6 +97,10 @@ def render_crystal_pyvista(
     Render a crystal structure in 3D using PyVista.
     Atoms are colored by their Integrated Gradient importance score (if provided).
     """
+    if structure is None:
+        print(f"[Viz] No structure supplied for {material_id}; skipping 3D render.")
+        return
+
     try:
         import pyvista as pv
     except ImportError:
@@ -107,8 +111,10 @@ def render_crystal_pyvista(
     pl = pv.Plotter(off_screen=save_path is not None)
     pl.set_background("white")
 
-    # Colormap for importance scores
-    cmap = cm.get_cmap("hot_r")
+    # Colormap for importance scores.
+    # plt.get_cmap, not cm.get_cmap: the latter was deprecated in matplotlib 3.7
+    # and removed in 3.9.
+    cmap = plt.get_cmap("hot_r")
 
     for i, site in enumerate(structure):
         pos = site.coords.tolist()

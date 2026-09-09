@@ -28,11 +28,28 @@ CANDIDATE_ELEMENTS = [6, 14, 7, 5, 13, 31, 15]  # C, Si, N, B, Al, Ga, P
 
 
 def lattice_from_params(params: torch.Tensor) -> Lattice:
-    """Convert normalized lattice tensor [a,b,c,α,β,γ] back to Lattice."""
-    p = params.cpu().numpy()
-    a, b, c = p[0] * 20.0, p[1] * 20.0, p[2] * 20.0
-    alpha, beta, gamma = p[3] * 180.0, p[4] * 180.0, p[5] * 180.0
-    a = max(a, 2.0); b = max(b, 2.0); c = max(c, 2.0)
+    """
+    Convert a normalized lattice tensor [a,b,c,alpha,beta,gamma] back to a Lattice.
+
+    Angles are clamped away from the degenerate limits: a cell with an angle at
+    or near 0 or 180 degrees (or whose angles cannot close a triangle) has a
+    singular metric tensor, and pymatgen returns NaN basis vectors rather than
+    raising, which then propagates silently into the exported structures.
+    """
+    p = np.nan_to_num(params.cpu().numpy(), nan=0.5, posinf=1.0, neginf=0.0)
+
+    a, b, c = (float(np.clip(v * 20.0, 2.0, 20.0)) for v in p[:3])
+    alpha, beta, gamma = (float(np.clip(v * 180.0, 30.0, 150.0)) for v in p[3:6])
+
+    # A cell exists only if its metric tensor is positive definite:
+    #   1 - cos^2(a) - cos^2(b) - cos^2(g) + 2 cos(a) cos(b) cos(g) > 0
+    # Clamping each angle independently is not sufficient (30/30/150 satisfies
+    # the per-angle bounds but cannot close), so verify the joint condition and
+    # fall back to a right-angled cell, keeping the generated edge lengths.
+    ca, cb, cg = (np.cos(np.radians(x)) for x in (alpha, beta, gamma))
+    if 1.0 - ca**2 - cb**2 - cg**2 + 2 * ca * cb * cg <= 1e-6:
+        alpha = beta = gamma = 90.0
+
     return Lattice.from_parameters(a, b, c, alpha, beta, gamma)
 
 
@@ -47,7 +64,8 @@ def tensor_to_structure(
     return Structure(latt, species, frac_coords)
 
 
-def main(config_path: str):
+def main(config_path: str, allow_untrained: bool = False,
+         n_structures: int = None, ddim_override: int = None):
     with open(config_path) as f:
         cfg = yaml.safe_load(f)["generation"]
 
@@ -66,21 +84,31 @@ def main(config_path: str):
     if ckpt_path.exists():
         model.load_state_dict(torch.load(ckpt_path, map_location=device)["model_state"])
         print(f"[Gen] Loaded diffusion checkpoint from {ckpt_path}")
+    elif allow_untrained:
+        print("[Gen] WARNING: no checkpoint — sampling from RANDOM weights. "
+              "Output is noise and is not a scientific result.")
     else:
-        print("[Gen] No checkpoint found — using untrained model (for testing only)")
+        print(f"[Gen] ERROR: no diffusion checkpoint at {ckpt_path}.\n"
+              f"      Train one first:  python scripts/03b_train_diffusion.py\n"
+              f"      Or pass --allow-untrained to smoke-test the plumbing.")
+        sys.exit(1)
 
-    guidance = SchroedingerGuidance(weight=cfg.get("guidance_scale", 0.1), device=str(device))
+    # weight=1.0 here on purpose: the strength knob is `guidance_scale`, applied
+    # once inside sample_ddim. Passing cfg["guidance_scale"] in both places
+    # multiplied it twice (3.0 -> 9.0 effective).
+    guidance = SchroedingerGuidance(weight=1.0, device=str(device))
     checker  = ChemicalChecker(
         overlap_tolerance=cfg["checker"]["overlap_tolerance"],
         max_elements=cfg["checker"]["max_elements"],
     )
 
-    n_total   = cfg["n_structures"]
+    n_total   = n_structures or cfg["n_structures"]
     batch_sz  = cfg["batch_size"]
-    ddim_steps = cfg["ddim_steps"]
+    ddim_steps = ddim_override or cfg["ddim_steps"]
 
     all_valid_structures = []
     all_lattice_params   = []
+    reject_reasons: list = []
     n_generated = 0
     n_valid     = 0
 
@@ -112,10 +140,10 @@ def main(config_path: str):
             a_g = atom_types[mask]
             l_g = lattice_gen[g]
 
+            n_generated += 1
             try:
                 struct = tensor_to_structure(c_g, a_g, l_g)
                 valid, reasons = checker.validate(struct)
-                n_generated += 1
 
                 if valid:
                     n_valid += 1
@@ -125,8 +153,13 @@ def main(config_path: str):
                     mat_id = f"gen_{n_valid:05d}"
                     export_for_vesta(struct, mat_id,
                                      output_dir="outputs/generated_structures")
-            except Exception:
-                continue
+                else:
+                    reject_reasons.extend(reasons)
+            except Exception as exc:
+                # Previously a bare `except: continue` that also sat before the
+                # n_generated increment, so a systematic failure showed up as
+                # "0/0 generated" with no diagnostic at all.
+                reject_reasons.append(f"{type(exc).__name__}: {exc}")
 
         wandb.log({
             "gen/n_generated": n_generated,
@@ -137,11 +170,21 @@ def main(config_path: str):
     print(f"\n[Gen] Done: {n_valid}/{n_generated} valid "
           f"({100*n_valid/max(n_generated,1):.1f}%)")
 
+    from collections import Counter
+    top_rejects = Counter(
+        r.split("@")[0].split(":")[0].strip() for r in reject_reasons
+    ).most_common(5)
+    if top_rejects:
+        print("[Gen] Most common rejection reasons:")
+        for reason, count in top_rejects:
+            print(f"       {count:5d}  {reason}")
+
     # Save summary
     summary = {
         "n_generated": n_generated,
         "n_valid": n_valid,
         "validity_rate": n_valid / max(n_generated, 1),
+        "top_rejection_reasons": top_rejects,
         "formulas": [s.formula for s in all_valid_structures[:50]],
     }
     Path("outputs/reports").mkdir(parents=True, exist_ok=True)
@@ -153,5 +196,12 @@ def main(config_path: str):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", default="configs/generation.yaml")
+    parser.add_argument("--allow-untrained", action="store_true",
+                        help="sample from random weights (plumbing smoke test only)")
+    parser.add_argument("--n-structures", type=int, default=None,
+                        help="override generation.n_structures")
+    parser.add_argument("--ddim-steps", type=int, default=None,
+                        help="override generation.ddim_steps")
     args = parser.parse_args()
-    main(args.config)
+    main(args.config, allow_untrained=args.allow_untrained,
+         n_structures=args.n_structures, ddim_override=args.ddim_steps)

@@ -39,10 +39,17 @@ class PhysicsInformedLoss(nn.Module):
         target: torch.Tensor,
         mask: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
-        loss = F.mse_loss(pred, target, reduction="none")
-        if mask is not None:
-            loss = (loss * mask.float()).sum() / mask.float().sum().clamp(min=1)
-        return loss.mean() if mask is None else loss
+        loss = F.mse_loss(pred, target, reduction="none")   # (B, T)
+        if mask is None:
+            return loss.mean()
+
+        # `mask` is one flag per graph, shape (B,). Broadcasting it against
+        # (B, T) directly aligns on the trailing axis and fails unless T == B,
+        # so reshape to (B, 1) explicitly and normalise by labelled elements
+        # (labelled graphs x tasks), not by labelled graphs alone.
+        m = mask.reshape(-1, 1).float()                     # (B, 1)
+        denom = (m.sum() * loss.shape[-1]).clamp(min=1.0)
+        return (loss * m).sum() / denom
 
     def l_physics(
         self,

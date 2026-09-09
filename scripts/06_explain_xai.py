@@ -25,14 +25,18 @@ from src.utils.io_utils import load_all_graphs
 def main():
     with open("configs/training.yaml") as f:
         cfg = yaml.safe_load(f)
+    # Model hyperparameters live in configs/model.yaml; training.yaml has no
+    # "model" key (cfg["model"] previously raised KeyError).
+    with open("configs/model.yaml") as f:
+        model_cfg = yaml.safe_load(f)["model"]
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # Load trained model
     ckpt = torch.load("outputs/checkpoints/best_model.pt", map_location=device)
     model = EquivariantGNN(
-        irreps_hidden=cfg["model"]["irreps_hidden"],
-        num_layers=cfg["model"]["num_layers"],
+        irreps_hidden=model_cfg["irreps_hidden"],
+        num_layers=model_cfg["num_layers"],
     ).to(device)
     head = PropertyHead(
         input_dim=128,
@@ -78,7 +82,7 @@ def main():
     graphs = load_all_graphs("data/processed/test")
     top_graphs = sorted(
         graphs[:100],
-        key=lambda d: float(d.y[3]) if d.y is not None else 0.0,
+        key=lambda d: float(d.y.reshape(-1)[3]) if d.y is not None else 0.0,
         reverse=True,
     )[:10]
 
